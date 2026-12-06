@@ -1,0 +1,6 @@
+{
+  "name": "EduLink",
+  "description": "Multi-portal online academy management system for private academies in Pakistan with dedicated Admin, Teacher, and Student workspaces on one shared backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

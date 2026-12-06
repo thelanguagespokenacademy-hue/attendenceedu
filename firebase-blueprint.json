@@ -1,0 +1,694 @@
+{
+  "entities": {
+    "Academy": {
+      "title": "Academy",
+      "description": "Multi-tenant private academy tenant configuration (PKR currency, attendance benchmark).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "urduName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "whatsapp": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "currency": { "type": "string", "enum": ["PKR"] },
+        "session": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "minAttendancePct": { "type": "number" },
+        "logoInitials": { "type": "string", "minLength": 1, "maxLength": 6 },
+        "ownerUid": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "city", "currency", "minAttendancePct", "ownerUid", "createdAt"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Authenticated user profile with tenant academyId and RBAC role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["owner", "principal", "accountant", "teacher", "student"] },
+        "phone": { "type": "string", "maxLength": 32 },
+        "avatarInitials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "title": { "type": "string", "maxLength": 80 },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "academyId", "name", "email", "role", "avatarInitials", "active"]
+    },
+    "RoleClaim": {
+      "title": "RoleClaim",
+      "description": "Admin-issued onboarding claim tying a Firebase Auth UID to an approved academy role and linked entity.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["principal", "accountant", "teacher", "student"] },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "grantedByUid": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "academyId", "role", "grantedByUid", "createdAt"]
+    },
+    "AcademyClass": {
+      "title": "AcademyClass",
+      "description": "Class/batch definition scoped to academyId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "section": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "room": { "type": "string", "maxLength": 40 },
+        "shift": { "type": "string", "maxLength": 40 },
+        "timing": { "type": "string", "maxLength": 60 },
+        "inchargeTeacherId": { "type": "string", "maxLength": 128 },
+        "subjectIds": { "type": "array" },
+        "monthlyFeePKR": { "type": "number" }
+      },
+      "required": ["id", "academyId", "name", "section", "monthlyFeePKR"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic subject within an academy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 16 }
+      },
+      "required": ["id", "academyId", "name", "code"]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Weekly lecture schedule entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "subjectId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "teacherId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "dayOfWeek": { "type": "number" },
+        "startTime": { "type": "string", "maxLength": 16 },
+        "endTime": { "type": "string", "maxLength": 16 },
+        "room": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "classId", "subjectId", "teacherId", "dayOfWeek", "startTime", "endTime"]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Faculty profile with assigned classes, subjects, and PKR salary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "employeeCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 120 },
+        "subjectIds": { "type": "array" },
+        "classIds": { "type": "array" },
+        "monthlySalaryPKR": { "type": "number" },
+        "joiningDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "avatarInitials": { "type": "string", "maxLength": 4 },
+        "accentTone": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "academyId", "userId", "employeeCode", "name", "email", "subjectIds", "classIds", "status"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student admission record with parent WhatsApp contact and PKR fee details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "rollNo": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "classId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "parentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "parentRelation": { "type": "string", "enum": ["Father", "Mother", "Guardian"] },
+        "parentPhone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "admissionDate": { "type": "string", "maxLength": 20 },
+        "monthlyFeePKR": { "type": "number" },
+        "discountPKR": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "avatarInitials": { "type": "string", "maxLength": 4 },
+        "avatarTone": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "academyId", "userId", "rollNo", "name", "email", "classId", "parentName", "parentPhone", "status"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance mark per student per date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "classId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["present", "absent", "leave", "late"] },
+        "remark": { "type": "string", "maxLength": 240 },
+        "markedByUserId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "markedByName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "markedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "overriddenByAdmin": { "type": "boolean" }
+      },
+      "required": ["id", "academyId", "date", "classId", "studentId", "status", "markedByUserId", "markedByName", "markedAt", "updatedAt"]
+    },
+    "TeacherAttendanceRecord": {
+      "title": "TeacherAttendanceRecord",
+      "description": "Daily check-in/out and attendance record for faculty.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "teacherId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["present", "absent", "leave", "late"] },
+        "checkInTime": { "type": "string", "maxLength": 16 },
+        "checkOutTime": { "type": "string", "maxLength": 16 },
+        "remark": { "type": "string", "maxLength": 240 },
+        "markedByName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "date", "teacherId", "status", "markedByName", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Student leave application reviewed by assigned teacher or admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "classId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "fromDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "toDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "parentContact": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByName": { "type": "string", "maxLength": 100 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "studentId", "classId", "fromDate", "toDate", "reason", "status", "createdAt"]
+    },
+    "AbsentAlert": {
+      "title": "AbsentAlert",
+      "description": "WhatsApp absent alert queue item generated when a student is marked absent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 10 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "parentName": { "type": "string", "maxLength": 100 },
+        "parentPhone": { "type": "string", "maxLength": 32 },
+        "channel": { "type": "string", "enum": ["whatsapp", "in_app"] },
+        "language": { "type": "string", "enum": ["english", "roman_urdu", "urdu"] },
+        "messagePreview": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["queued", "sent"] },
+        "sentByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "sentAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "date", "studentId", "classId", "parentPhone", "channel", "language", "status", "createdAt"]
+    },
+    "RegistrationRequest": {
+      "title": "RegistrationRequest",
+      "description": "Pending student admission or teacher application awaiting Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["student", "teacher"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "parentName": { "type": "string", "maxLength": 100 },
+        "parentRelation": { "type": "string", "enum": ["Father", "Mother", "Guardian"] },
+        "parentPhone": { "type": "string", "maxLength": 32 },
+        "qualification": { "type": "string", "maxLength": 120 },
+        "requestedSubjectNames": { "type": "string", "maxLength": 160 },
+        "requestedClassIds": { "type": "array" },
+        "reviewedByName": { "type": "string", "maxLength": 100 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "applicantUid", "type", "status", "name", "email", "phone", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Append-only tenant activity audit entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUserId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["owner", "principal", "accountant", "teacher", "student"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 280 },
+        "module": { "type": "string", "enum": ["attendance", "leave", "auth", "alert", "admissions", "faculty", "fees", "results", "homework", "certificates", "notices", "settings", "system"] },
+        "targetLabel": { "type": "string", "maxLength": 120 },
+        "timestamp": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "actorUserId", "actorName", "actorRole", "action", "module", "timestamp"]
+    },
+    "InvoiceItem": {
+      "title": "InvoiceItem",
+      "description": "Monthly PKR fee challan invoice record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNo": { "type": "string", "maxLength": 40 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 10 },
+        "title": { "type": "string", "maxLength": 120 },
+        "tuitionPKR": { "type": "number" },
+        "admissionFeePKR": { "type": "number" },
+        "discountPKR": { "type": "number" },
+        "amountPKR": { "type": "number" },
+        "paidPKR": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["unpaid", "paid", "partial"] }
+      },
+      "required": ["id", "academyId", "invoiceNo", "studentId", "month", "amountPKR", "paidPKR", "dueDate", "status"]
+    },
+    "CertificateItem": {
+      "title": "CertificateItem",
+      "description": "Issued student certificate with public QR verification lookup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "qrCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["completion", "achievement", "attendance"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "remarks": { "type": "string", "maxLength": 320 },
+        "signatureName": { "type": "string", "maxLength": 100 },
+        "signatureTitle": { "type": "string", "maxLength": 100 },
+        "issuedAt": { "type": "string", "maxLength": 20 },
+        "verified": { "type": "boolean" },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "rollNo": { "type": "string", "maxLength": 32 },
+        "className": { "type": "string", "maxLength": 80 },
+        "academyName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "academyId", "studentId", "qrCode", "title", "issuedAt", "verified"]
+    },
+    "TestItem": {
+      "title": "TestItem",
+      "description": "Scheduled daily, weekly, monthly, or final exam test.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 64 },
+        "subjectId": { "type": "string", "maxLength": 64 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["daily", "weekly", "monthly", "final"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 20 },
+        "totalMarks": { "type": "number" }
+      },
+      "required": ["id", "academyId", "classId", "subjectId", "type", "title", "date", "totalMarks"]
+    },
+    "TestResultItem": {
+      "title": "TestResultItem",
+      "description": "Recorded student marks, percentage, grade, and remarks for a test.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "subjectId": { "type": "string", "maxLength": 64 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "obtainedMarks": { "type": "number" },
+        "totalMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "grade": { "type": "string", "maxLength": 8 },
+        "remarks": { "type": "string", "maxLength": 240 },
+        "enteredByName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "testId", "classId", "subjectId", "studentId", "obtainedMarks", "totalMarks", "percentage", "grade", "enteredByName", "updatedAt"]
+    },
+    "FeeStructureRule": {
+      "title": "FeeStructureRule",
+      "description": "Class-level PKR fee structure including admission fee, discounts, and due day.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 64 },
+        "monthlyFeePKR": { "type": "number" },
+        "admissionFeePKR": { "type": "number" },
+        "siblingDiscountPct": { "type": "number" },
+        "meritScholarshipPct": { "type": "number" },
+        "dueDayOfMonth": { "type": "number" },
+        "lateFinePKR": { "type": "number" }
+      },
+      "required": ["id", "academyId", "classId", "monthlyFeePKR", "admissionFeePKR", "siblingDiscountPct", "meritScholarshipPct", "dueDayOfMonth", "lateFinePKR"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Recorded PKR payment receipt via Cash, JazzCash, Easypaisa, or Bank transfer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNo": { "type": "string", "maxLength": 40 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "amountPKR": { "type": "number" },
+        "method": { "type": "string", "enum": ["cash", "jazzcash", "easypaisa", "bank"] },
+        "referenceNo": { "type": "string", "maxLength": 80 },
+        "receivedByName": { "type": "string", "maxLength": 100 },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["id", "academyId", "receiptNo", "invoiceId", "studentId", "amountPKR", "method", "receivedByName", "paidAt"]
+    },
+    "FeeReminderRecord": {
+      "title": "FeeReminderRecord",
+      "description": "Logged WhatsApp/in-app fee reminder dispatch for unpaid or partial invoices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "parentPhone": { "type": "string", "maxLength": 32 },
+        "timing": { "type": "string", "enum": ["before_due", "overdue"] },
+        "language": { "type": "string", "enum": ["english", "roman_urdu", "urdu"] },
+        "channel": { "type": "string", "enum": ["whatsapp", "in_app"] },
+        "messagePreview": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["sent"] },
+        "sentByName": { "type": "string", "maxLength": 100 },
+        "sentAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "invoiceId", "studentId", "parentPhone", "timing", "language", "channel", "messagePreview", "status", "sentByName", "sentAt"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Academy operational expense ledger entry in PKR.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["salary", "rent", "utilities", "printing", "maintenance", "other"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "amountPKR": { "type": "number" },
+        "month": { "type": "string", "maxLength": 10 },
+        "date": { "type": "string", "maxLength": 20 },
+        "paidTo": { "type": "string", "maxLength": 100 },
+        "method": { "type": "string", "enum": ["cash", "jazzcash", "easypaisa", "bank"] },
+        "recordedByName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "category", "title", "amountPKR", "month", "date", "paidTo", "method", "recordedByName", "createdAt"]
+    },
+    "SalarySlipRecord": {
+      "title": "SalarySlipRecord",
+      "description": "Monthly faculty payroll slip in PKR.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "month": { "type": "string", "maxLength": 10 },
+        "baseSalaryPKR": { "type": "number" },
+        "bonusPKR": { "type": "number" },
+        "deductionPKR": { "type": "number" },
+        "netPayPKR": { "type": "number" },
+        "status": { "type": "string", "enum": ["paid", "pending"] },
+        "method": { "type": "string", "enum": ["cash", "jazzcash", "easypaisa", "bank"] },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["id", "academyId", "teacherId", "month", "baseSalaryPKR", "bonusPKR", "deductionPKR", "netPayPKR", "status", "method"]
+    },
+    "HomeworkItem": {
+      "title": "HomeworkItem",
+      "description": "Assigned class homework task with deadline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 64 },
+        "subjectId": { "type": "string", "maxLength": 64 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 140 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "classId", "subjectId", "teacherId", "teacherName", "title", "instructions", "dueDate", "createdAt"]
+    },
+    "HomeworkSubmission": {
+      "title": "HomeworkSubmission",
+      "description": "Student homework submission and teacher review feedback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "homeworkId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 600 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "attachmentUrl": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["submitted", "checked", "revision"] },
+        "teacherFeedback": { "type": "string", "maxLength": 400 },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "checkedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "homeworkId", "studentId", "classId", "note", "status", "submittedAt"]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Teacher-uploaded lecture notes, slides, past papers, or study links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "maxLength": 64 },
+        "subjectId": { "type": "string", "maxLength": 64 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "fileType": { "type": "string", "enum": ["PDF", "Slides", "Past Paper", "Link"] },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileUrl": { "type": "string", "maxLength": 400 },
+        "uploadedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "classId", "subjectId", "teacherId", "teacherName", "title", "description", "fileType", "fileName", "fileUrl", "uploadedAt"]
+    },
+    "NoticeItem": {
+      "title": "NoticeItem",
+      "description": "Campus-wide, teacher, class, or student-specific announcement notice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 1500 },
+        "audience": { "type": "string", "enum": ["all", "teachers", "class", "student"] },
+        "classId": { "type": "string", "maxLength": 64 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "pinned": { "type": "boolean" },
+        "authorUserId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "authorRole": { "type": "string", "enum": ["owner", "principal", "accountant", "teacher", "student"] },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "title", "body", "audience", "authorUserId", "authorName", "authorRole", "createdAt"]
+    },
+    "StudentPointEntry": {
+      "title": "StudentPointEntry",
+      "description": "Student gamification XP points and badge ledger (contains only display name and roll no).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 64 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "rollNo": { "type": "string", "maxLength": 32 },
+        "points": { "type": "number" },
+        "badgeTitle": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "awardedByName": { "type": "string", "maxLength": 100 },
+        "awardedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "academyId", "studentId", "classId", "points", "reason", "awardedByName", "awardedAt"]
+    },
+    "ContactUpdateRequest": {
+      "title": "ContactUpdateRequest",
+      "description": "Student request to update parent WhatsApp number reviewed by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academyId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 100 },
+        "rollNo": { "type": "string", "maxLength": 32 },
+        "currentPhone": { "type": "string", "maxLength": 32 },
+        "requestedPhone": { "type": "string", "maxLength": 32 },
+        "requestedParentName": { "type": "string", "maxLength": 100 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "reviewedByName": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "academyId", "studentId", "studentName", "rollNo", "currentPhone", "requestedPhone", "reason", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/academies/{academyId}": {
+      "schema": { "$ref": "#/entities/Academy" },
+      "description": "Academy tenant configuration documents"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Authenticated user profiles mapped 1:1 to Firebase Auth UIDs"
+    },
+    "/roleClaims/{uid}": {
+      "schema": { "$ref": "#/entities/RoleClaim" },
+      "description": "Admin-issued trusted role claims for user onboarding"
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/AcademyClass" },
+      "description": "Academy classes and batches"
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Academy subjects"
+    },
+    "/timetable/{slotId}": {
+      "schema": { "$ref": "#/entities/TimetableSlot" },
+      "description": "Weekly class timetable slots"
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "Faculty directory records"
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Enrolled student records"
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily student attendance marks"
+    },
+    "/teacherAttendance/{recordId}": {
+      "schema": { "$ref": "#/entities/TeacherAttendanceRecord" },
+      "description": "Daily teacher check-in/out records"
+    },
+    "/leaveRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Student leave requests and review statuses"
+    },
+    "/absentAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AbsentAlert" },
+      "description": "WhatsApp absent parent notification queue"
+    },
+    "/registrationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/RegistrationRequest" },
+      "description": "Self-registration requests awaiting Admin approval"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only tenant audit logs"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceItem" },
+      "description": "Monthly PKR fee invoices"
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/CertificateItem" },
+      "description": "Issued QR-verified student certificates"
+    },
+    "/tests/{testId}": {
+      "schema": { "$ref": "#/entities/TestItem" },
+      "description": "Scheduled class tests"
+    },
+    "/testResults/{resultId}": {
+      "schema": { "$ref": "#/entities/TestResultItem" },
+      "description": "Student marks and grades per test"
+    },
+    "/feeStructures/{ruleId}": {
+      "schema": { "$ref": "#/entities/FeeStructureRule" },
+      "description": "Class-wise PKR fee structure rules"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Fee payment receipts"
+    },
+    "/feeReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/FeeReminderRecord" },
+      "description": "Fee WhatsApp/in-app reminder dispatch logs"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Academy expense ledger"
+    },
+    "/salarySlips/{slipId}": {
+      "schema": { "$ref": "#/entities/SalarySlipRecord" },
+      "description": "Monthly faculty salary slips"
+    },
+    "/homework/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkItem" },
+      "description": "Assigned class homework tasks"
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/HomeworkSubmission" },
+      "description": "Student homework submissions and feedback"
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Uploaded study notes and past papers"
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/NoticeItem" },
+      "description": "Campus and class announcements"
+    },
+    "/pointsLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/StudentPointEntry" },
+      "description": "Student XP points and appreciation badges"
+    },
+    "/contactRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ContactUpdateRequest" },
+      "description": "Student parent contact update requests"
+    }
+  }
+}

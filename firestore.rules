@@ -1,0 +1,1520 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ─────────────────── Global Safety Net ───────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─────────────────── Primitive Helpers ───────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBootstrappedOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'sultanawaischeema@gmail.com';
+    }
+
+    function emailGrantId() {
+      return 'grant_' + request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasRoleClaim(uid) {
+      return exists(/databases/$(database)/documents/roleClaims/$(uid));
+    }
+
+    function roleClaimDoc(uid) {
+      return get(/databases/$(database)/documents/roleClaims/$(uid)).data;
+    }
+
+    function hasEmailGrant() {
+      return exists(/databases/$(database)/documents/emailGrants/$(emailGrantId()));
+    }
+
+    function emailGrantDoc() {
+      return get(/databases/$(database)/documents/emailGrants/$(emailGrantId())).data;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && userDocExists() && currentUserDoc().active == true;
+    }
+
+    function userAcademyId() {
+      return currentUserDoc().academyId;
+    }
+
+    function userRole() {
+      return currentUserDoc().role;
+    }
+
+    function isSameAcademy(academyId) {
+      return isActiveUser() && userAcademyId() == academyId;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && userRole() in ['owner', 'principal', 'accountant'];
+    }
+
+    function isOwnerOrPrincipal() {
+      return isActiveUser() && userRole() in ['owner', 'principal'];
+    }
+
+    function isTeacher() {
+      return isActiveUser() && userRole() == 'teacher';
+    }
+
+    function isStudent() {
+      return isActiveUser() && userRole() == 'student';
+    }
+
+    function isOwnStudentDoc(studentId) {
+      return isStudent() && currentUserDoc().linkedEntityId == studentId;
+    }
+
+    function isOwnTeacherDoc(teacherId) {
+      return isTeacher() && currentUserDoc().linkedEntityId == teacherId;
+    }
+
+    function teacherAssignedToClass(classId) {
+      let teacherId = currentUserDoc().linkedEntityId;
+      let teacher = get(/databases/$(database)/documents/teachers/$(teacherId)).data;
+      return teacher.academyId == userAcademyId()
+        && teacher.status == 'active'
+        && classId in teacher.classIds;
+    }
+
+    function isUtcOrPktToday(dateStr) {
+      let utc = request.time;
+      let pkt = request.time + duration.time(5, 0, 0, 0);
+      let utcDate = string(utc.year()) + '-'
+        + (utc.month() < 10 ? '0' : '') + string(utc.month()) + '-'
+        + (utc.day() < 10 ? '0' : '') + string(utc.day());
+      let pktDate = string(pkt.year()) + '-'
+        + (pkt.month() < 10 ? '0' : '') + string(pkt.month()) + '-'
+        + (pkt.day() < 10 ? '0' : '') + string(pkt.day());
+      return dateStr == utcDate || dateStr == pktDate;
+    }
+
+    // ─────────────────── Validation Blueprints ───────────────────
+    function isValidAcademy(data) {
+      return data.keys().hasAll(['id', 'name', 'city', 'currency', 'minAttendancePct', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'urduName', 'city', 'address', 'phone', 'whatsapp',
+          'email', 'currency', 'session', 'minAttendancePct', 'logoInitials',
+          'ownerUid', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidShortStr(data.name, 2, 120)
+        && (!('urduName' in data) || isValidShortStr(data.urduName, 0, 160))
+        && isValidShortStr(data.city, 2, 64)
+        && (!('address' in data) || isValidShortStr(data.address, 0, 240))
+        && (!('phone' in data) || isValidShortStr(data.phone, 0, 32))
+        && (!('whatsapp' in data) || isValidShortStr(data.whatsapp, 0, 32))
+        && (!('email' in data) || isValidShortStr(data.email, 0, 160))
+        && data.currency == 'PKR'
+        && (!('session' in data) || isValidShortStr(data.session, 2, 32))
+        && data.minAttendancePct is number
+        && data.minAttendancePct >= 0
+        && data.minAttendancePct <= 100
+        && (!('logoInitials' in data) || isValidShortStr(data.logoInitials, 1, 6))
+        && isValidShortStr(data.ownerUid, 6, 128)
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'academyId', 'name', 'email', 'role', 'avatarInitials', 'active'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'name', 'email', 'role', 'phone',
+          'avatarInitials', 'title', 'linkedEntityId', 'active'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.name, 2, 100)
+        && isValidShortStr(data.email, 4, 160)
+        && data.role in ['owner', 'principal', 'accountant', 'teacher', 'student']
+        && (!('phone' in data) || isValidShortStr(data.phone, 0, 32))
+        && isValidShortStr(data.avatarInitials, 1, 4)
+        && (!('title' in data) || isValidShortStr(data.title, 0, 80))
+        && (!('linkedEntityId' in data) || isValidShortStr(data.linkedEntityId, 0, 128))
+        && data.active is bool;
+    }
+
+    function isValidRoleClaim(data) {
+      return data.keys().hasAll(['uid', 'academyId', 'role', 'grantedByUid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'academyId', 'role', 'linkedEntityId', 'grantedByUid', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidId(data.academyId)
+        && data.role in ['principal', 'accountant', 'teacher', 'student']
+        && (!('linkedEntityId' in data) || isValidShortStr(data.linkedEntityId, 0, 128))
+        && isValidId(data.grantedByUid)
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidEmailGrant(data) {
+      return data.keys().hasAll(['id', 'academyId', 'email', 'role', 'grantedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'academyId', 'email', 'role', 'linkedEntityId', 'grantedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.email, 4, 160)
+        && data.role in ['principal', 'accountant', 'teacher', 'student']
+        && (!('linkedEntityId' in data) || isValidShortStr(data.linkedEntityId, 0, 128))
+        && isValidId(data.grantedByUid)
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidClass(data) {
+      return data.keys().hasAll(['id', 'academyId', 'name', 'section', 'monthlyFeePKR'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'name', 'section', 'room', 'shift',
+          'timing', 'inchargeTeacherId', 'subjectIds', 'monthlyFeePKR'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.name, 2, 80)
+        && isValidShortStr(data.section, 1, 40)
+        && (!('room' in data) || isValidShortStr(data.room, 0, 40))
+        && (!('shift' in data) || isValidShortStr(data.shift, 0, 40))
+        && (!('timing' in data) || isValidShortStr(data.timing, 0, 60))
+        && (!('inchargeTeacherId' in data) || isValidShortStr(data.inchargeTeacherId, 0, 128))
+        && (!('subjectIds' in data) || isValidStringList(data.subjectIds, 20))
+        && data.monthlyFeePKR is number && data.monthlyFeePKR >= 0;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'academyId', 'name', 'code'])
+        && data.keys().hasOnly(['id', 'academyId', 'name', 'code'])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.name, 2, 80)
+        && isValidShortStr(data.code, 2, 16);
+    }
+
+    function isValidTimetableSlot(data) {
+      return data.keys().hasAll(['id', 'academyId', 'classId', 'subjectId', 'teacherId', 'dayOfWeek', 'startTime', 'endTime'])
+        && data.keys().hasOnly(['id', 'academyId', 'classId', 'subjectId', 'teacherId', 'dayOfWeek', 'startTime', 'endTime', 'room'])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.classId)
+        && isValidId(data.subjectId)
+        && isValidId(data.teacherId)
+        && data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && isValidShortStr(data.startTime, 2, 16)
+        && isValidShortStr(data.endTime, 2, 16)
+        && (!('room' in data) || isValidShortStr(data.room, 0, 40));
+    }
+
+    function isValidTeacher(data) {
+      return data.keys().hasAll(['id', 'academyId', 'userId', 'employeeCode', 'name', 'email', 'subjectIds', 'classIds', 'status'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'userId', 'employeeCode', 'name', 'email', 'phone',
+          'qualification', 'subjectIds', 'classIds', 'monthlySalaryPKR',
+          'joiningDate', 'status', 'avatarInitials', 'accentTone'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.userId, 3, 128)
+        && isValidShortStr(data.employeeCode, 2, 24)
+        && isValidShortStr(data.name, 2, 100)
+        && isValidShortStr(data.email, 4, 160)
+        && (!('phone' in data) || isValidShortStr(data.phone, 0, 32))
+        && (!('qualification' in data) || isValidShortStr(data.qualification, 0, 120))
+        && isValidStringList(data.subjectIds, 20)
+        && isValidStringList(data.classIds, 20)
+        && (!('monthlySalaryPKR' in data) || (data.monthlySalaryPKR is number && data.monthlySalaryPKR >= 0))
+        && (!('joiningDate' in data) || isValidShortStr(data.joiningDate, 4, 20))
+        && data.status in ['active', 'inactive']
+        && (!('avatarInitials' in data) || isValidShortStr(data.avatarInitials, 1, 4))
+        && (!('accentTone' in data) || isValidShortStr(data.accentTone, 0, 80));
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'academyId', 'userId', 'rollNo', 'name', 'email', 'classId', 'parentName', 'parentPhone', 'status'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'userId', 'rollNo', 'name', 'email', 'classId',
+          'gender', 'parentName', 'parentRelation', 'parentPhone', 'admissionDate',
+          'monthlyFeePKR', 'discountPKR', 'status', 'avatarInitials', 'avatarTone'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.userId, 3, 128)
+        && isValidShortStr(data.rollNo, 2, 32)
+        && isValidShortStr(data.name, 2, 100)
+        && isValidShortStr(data.email, 4, 160)
+        && isValidId(data.classId)
+        && (!('gender' in data) || data.gender in ['male', 'female'])
+        && isValidShortStr(data.parentName, 2, 100)
+        && (!('parentRelation' in data) || data.parentRelation in ['Father', 'Mother', 'Guardian'])
+        && isValidShortStr(data.parentPhone, 7, 32)
+        && (!('admissionDate' in data) || isValidShortStr(data.admissionDate, 4, 20))
+        && (!('monthlyFeePKR' in data) || (data.monthlyFeePKR is number && data.monthlyFeePKR >= 0))
+        && (!('discountPKR' in data) || (data.discountPKR is number && data.discountPKR >= 0))
+        && data.status in ['active', 'inactive']
+        && (!('avatarInitials' in data) || isValidShortStr(data.avatarInitials, 1, 4))
+        && (!('avatarTone' in data) || isValidShortStr(data.avatarTone, 0, 100));
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'academyId', 'date', 'classId', 'studentId', 'status', 'markedByUserId', 'markedByName', 'markedAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'date', 'classId', 'studentId', 'status',
+          'remark', 'markedByUserId', 'markedByName', 'markedAt', 'updatedAt', 'overriddenByAdmin'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && data.date is string && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.classId)
+        && isValidId(data.studentId)
+        && data.status in ['present', 'absent', 'leave', 'late']
+        && (!('remark' in data) || isValidShortStr(data.remark, 0, 240))
+        && isValidShortStr(data.markedByUserId, 3, 128)
+        && isValidShortStr(data.markedByName, 2, 100)
+        && isValidShortStr(data.markedAt, 4, 40)
+        && isValidShortStr(data.updatedAt, 4, 40)
+        && (!('overriddenByAdmin' in data) || data.overriddenByAdmin is bool);
+    }
+
+    function isValidTeacherAttendance(data) {
+      return data.keys().hasAll(['id', 'academyId', 'date', 'teacherId', 'status', 'markedByName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'date', 'teacherId', 'status',
+          'checkInTime', 'checkOutTime', 'remark', 'markedByName', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && data.date is string && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.teacherId)
+        && data.status in ['present', 'absent', 'leave', 'late']
+        && (!('checkInTime' in data) || isValidShortStr(data.checkInTime, 0, 16))
+        && (!('checkOutTime' in data) || isValidShortStr(data.checkOutTime, 0, 16))
+        && (!('remark' in data) || isValidShortStr(data.remark, 0, 240))
+        && isValidShortStr(data.markedByName, 2, 100)
+        && isValidShortStr(data.updatedAt, 4, 40);
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll(['id', 'academyId', 'studentId', 'classId', 'fromDate', 'toDate', 'reason', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'studentId', 'classId', 'fromDate', 'toDate',
+          'reason', 'parentContact', 'status', 'reviewedByName', 'reviewedAt', 'reviewNote', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.studentId)
+        && isValidId(data.classId)
+        && data.fromDate is string && data.fromDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.toDate is string && data.toDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidShortStr(data.reason, 5, 400)
+        && (!('parentContact' in data) || isValidShortStr(data.parentContact, 0, 32))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('reviewedByName' in data) || isValidShortStr(data.reviewedByName, 0, 100))
+        && (!('reviewedAt' in data) || isValidShortStr(data.reviewedAt, 0, 40))
+        && (!('reviewNote' in data) || isValidShortStr(data.reviewNote, 0, 300))
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidAbsentAlert(data) {
+      return data.keys().hasAll(['id', 'academyId', 'date', 'studentId', 'classId', 'parentPhone', 'channel', 'language', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'date', 'studentId', 'classId', 'parentName',
+          'parentPhone', 'channel', 'language', 'messagePreview', 'status',
+          'sentByName', 'createdAt', 'sentAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.date, 4, 10)
+        && isValidId(data.studentId)
+        && isValidId(data.classId)
+        && (!('parentName' in data) || isValidShortStr(data.parentName, 0, 100))
+        && isValidShortStr(data.parentPhone, 7, 32)
+        && data.channel in ['whatsapp', 'in_app']
+        && data.language in ['english', 'roman_urdu', 'urdu']
+        && (!('messagePreview' in data) || isValidShortStr(data.messagePreview, 0, 1000))
+        && data.status in ['queued', 'sent']
+        && (!('sentByName' in data) || isValidShortStr(data.sentByName, 0, 100))
+        && isValidShortStr(data.createdAt, 4, 40)
+        && (!('sentAt' in data) || isValidShortStr(data.sentAt, 0, 40));
+    }
+
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll(['id', 'academyId', 'applicantUid', 'type', 'status', 'name', 'email', 'phone', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'applicantUid', 'type', 'status', 'name', 'email', 'phone',
+          'classId', 'gender', 'parentName', 'parentRelation', 'parentPhone',
+          'qualification', 'requestedSubjectNames', 'requestedClassIds',
+          'reviewedByName', 'reviewedAt', 'reviewNote', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.applicantUid, 6, 128)
+        && data.type in ['student', 'teacher']
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidShortStr(data.name, 2, 100)
+        && isValidShortStr(data.email, 4, 160)
+        && isValidShortStr(data.phone, 7, 32)
+        && (!('classId' in data) || isValidShortStr(data.classId, 0, 64))
+        && (!('gender' in data) || data.gender in ['male', 'female'])
+        && (!('parentName' in data) || isValidShortStr(data.parentName, 0, 100))
+        && (!('parentRelation' in data) || data.parentRelation in ['Father', 'Mother', 'Guardian'])
+        && (!('parentPhone' in data) || isValidShortStr(data.parentPhone, 0, 32))
+        && (!('qualification' in data) || isValidShortStr(data.qualification, 0, 120))
+        && (!('requestedSubjectNames' in data) || isValidShortStr(data.requestedSubjectNames, 0, 160))
+        && (!('requestedClassIds' in data) || isValidStringList(data.requestedClassIds, 10))
+        && (!('reviewedByName' in data) || isValidShortStr(data.reviewedByName, 0, 100))
+        && (!('reviewedAt' in data) || isValidShortStr(data.reviewedAt, 0, 40))
+        && (!('reviewNote' in data) || isValidShortStr(data.reviewNote, 0, 300))
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'academyId', 'actorUserId', 'actorName', 'actorRole', 'action', 'module', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'actorUserId', 'actorName', 'actorRole',
+          'action', 'module', 'targetLabel', 'timestamp'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.actorUserId, 3, 128)
+        && isValidShortStr(data.actorName, 2, 100)
+        && data.actorRole in ['owner', 'principal', 'accountant', 'teacher', 'student']
+        && isValidShortStr(data.action, 2, 280)
+        && data.module in [
+          'attendance', 'leave', 'auth', 'alert', 'admissions', 'faculty',
+          'fees', 'results', 'homework', 'certificates', 'notices', 'settings', 'system'
+        ]
+        && (!('targetLabel' in data) || isValidShortStr(data.targetLabel, 0, 120))
+        && isValidShortStr(data.timestamp, 4, 40);
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['id', 'academyId', 'invoiceNo', 'studentId', 'month', 'amountPKR', 'paidPKR', 'status'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'invoiceNo', 'studentId', 'month', 'title',
+          'tuitionPKR', 'admissionFeePKR', 'discountPKR', 'amountPKR', 'paidPKR', 'dueDate', 'status'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.invoiceNo, 2, 40)
+        && isValidId(data.studentId)
+        && isValidShortStr(data.month, 4, 10)
+        && (!('title' in data) || isValidShortStr(data.title, 0, 120))
+        && (!('tuitionPKR' in data) || (data.tuitionPKR is number && data.tuitionPKR >= 0))
+        && (!('admissionFeePKR' in data) || (data.admissionFeePKR is number && data.admissionFeePKR >= 0))
+        && (!('discountPKR' in data) || (data.discountPKR is number && data.discountPKR >= 0))
+        && data.amountPKR is number && data.amountPKR >= 0
+        && data.paidPKR is number && data.paidPKR >= 0
+        && (!('dueDate' in data) || isValidShortStr(data.dueDate, 4, 20))
+        && data.status in ['unpaid', 'paid', 'partial'];
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll(['id', 'academyId', 'studentId', 'qrCode', 'title', 'issuedAt', 'verified'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'studentId', 'qrCode', 'category', 'title', 'remarks',
+          'signatureName', 'signatureTitle', 'issuedAt', 'verified',
+          'studentName', 'rollNo', 'className', 'academyName'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.studentId)
+        && isValidShortStr(data.qrCode, 4, 64)
+        && (!('category' in data) || data.category in ['completion', 'achievement', 'attendance'])
+        && isValidShortStr(data.title, 2, 140)
+        && (!('remarks' in data) || isValidShortStr(data.remarks, 0, 320))
+        && (!('signatureName' in data) || isValidShortStr(data.signatureName, 0, 100))
+        && (!('signatureTitle' in data) || isValidShortStr(data.signatureTitle, 0, 100))
+        && isValidShortStr(data.issuedAt, 4, 20)
+        && data.verified is bool
+        && (!('studentName' in data) || isValidShortStr(data.studentName, 0, 100))
+        && (!('rollNo' in data) || isValidShortStr(data.rollNo, 0, 32))
+        && (!('className' in data) || isValidShortStr(data.className, 0, 80))
+        && (!('academyName' in data) || isValidShortStr(data.academyName, 0, 120));
+    }
+
+    function isValidTestItem(data) {
+      return data.keys().hasAll(['id', 'academyId', 'classId', 'subjectId', 'type', 'title', 'date', 'totalMarks'])
+        && data.keys().hasOnly(['id', 'academyId', 'classId', 'subjectId', 'teacherId', 'type', 'title', 'date', 'totalMarks'])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.classId)
+        && isValidId(data.subjectId)
+        && (!('teacherId' in data) || isValidShortStr(data.teacherId, 0, 128))
+        && data.type in ['daily', 'weekly', 'monthly', 'final']
+        && isValidShortStr(data.title, 2, 120)
+        && isValidShortStr(data.date, 4, 20)
+        && data.totalMarks is number && data.totalMarks > 0;
+    }
+
+    function isValidTestResult(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'testId', 'classId', 'subjectId', 'studentId',
+          'obtainedMarks', 'totalMarks', 'percentage', 'grade', 'enteredByName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'testId', 'classId', 'subjectId', 'studentId',
+          'obtainedMarks', 'totalMarks', 'percentage', 'grade', 'remarks', 'enteredByName', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.testId)
+        && isValidId(data.classId)
+        && isValidId(data.subjectId)
+        && isValidId(data.studentId)
+        && data.obtainedMarks is number && data.obtainedMarks >= 0
+        && data.totalMarks is number && data.totalMarks > 0
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && isValidShortStr(data.grade, 1, 8)
+        && (!('remarks' in data) || isValidShortStr(data.remarks, 0, 240))
+        && isValidShortStr(data.enteredByName, 2, 100)
+        && isValidShortStr(data.updatedAt, 4, 40);
+    }
+
+    function isValidFeeStructure(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'classId', 'monthlyFeePKR', 'admissionFeePKR',
+          'siblingDiscountPct', 'meritScholarshipPct', 'dueDayOfMonth', 'lateFinePKR'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'classId', 'monthlyFeePKR', 'admissionFeePKR',
+          'siblingDiscountPct', 'meritScholarshipPct', 'dueDayOfMonth', 'lateFinePKR'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.classId)
+        && data.monthlyFeePKR is number && data.monthlyFeePKR >= 0
+        && data.admissionFeePKR is number && data.admissionFeePKR >= 0
+        && data.siblingDiscountPct is number && data.siblingDiscountPct >= 0 && data.siblingDiscountPct <= 100
+        && data.meritScholarshipPct is number && data.meritScholarshipPct >= 0 && data.meritScholarshipPct <= 100
+        && data.dueDayOfMonth is number && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 28
+        && data.lateFinePKR is number && data.lateFinePKR >= 0;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['id', 'academyId', 'receiptNo', 'invoiceId', 'studentId', 'amountPKR', 'method', 'receivedByName', 'paidAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'receiptNo', 'invoiceId', 'studentId',
+          'amountPKR', 'method', 'referenceNo', 'receivedByName', 'paidAt', 'note'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.receiptNo, 2, 40)
+        && isValidId(data.invoiceId)
+        && isValidId(data.studentId)
+        && data.amountPKR is number && data.amountPKR > 0
+        && data.method in ['cash', 'jazzcash', 'easypaisa', 'bank']
+        && (!('referenceNo' in data) || isValidShortStr(data.referenceNo, 0, 80))
+        && isValidShortStr(data.receivedByName, 2, 100)
+        && isValidShortStr(data.paidAt, 4, 40)
+        && (!('note' in data) || isValidShortStr(data.note, 0, 240));
+    }
+
+    function isValidFeeReminder(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'invoiceId', 'studentId', 'parentPhone',
+          'timing', 'language', 'channel', 'messagePreview', 'status', 'sentByName', 'sentAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'invoiceId', 'studentId', 'parentPhone',
+          'timing', 'language', 'channel', 'messagePreview', 'status', 'sentByName', 'sentAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.invoiceId)
+        && isValidId(data.studentId)
+        && isValidShortStr(data.parentPhone, 7, 32)
+        && data.timing in ['before_due', 'overdue']
+        && data.language in ['english', 'roman_urdu', 'urdu']
+        && data.channel in ['whatsapp', 'in_app']
+        && isValidShortStr(data.messagePreview, 1, 1000)
+        && data.status == 'sent'
+        && isValidShortStr(data.sentByName, 2, 100)
+        && isValidShortStr(data.sentAt, 4, 40);
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'category', 'title', 'amountPKR',
+          'month', 'date', 'paidTo', 'method', 'recordedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'category', 'title', 'amountPKR',
+          'month', 'date', 'paidTo', 'method', 'recordedByName', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && data.category in ['salary', 'rent', 'utilities', 'printing', 'maintenance', 'other']
+        && isValidShortStr(data.title, 2, 140)
+        && data.amountPKR is number && data.amountPKR > 0
+        && isValidShortStr(data.month, 4, 10)
+        && isValidShortStr(data.date, 4, 20)
+        && isValidShortStr(data.paidTo, 2, 100)
+        && data.method in ['cash', 'jazzcash', 'easypaisa', 'bank']
+        && isValidShortStr(data.recordedByName, 2, 100)
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidSalarySlip(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'teacherId', 'month', 'baseSalaryPKR',
+          'bonusPKR', 'deductionPKR', 'netPayPKR', 'status', 'method'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'teacherId', 'month', 'baseSalaryPKR',
+          'bonusPKR', 'deductionPKR', 'netPayPKR', 'status', 'method', 'paidAt', 'note'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.teacherId)
+        && isValidShortStr(data.month, 4, 10)
+        && data.baseSalaryPKR is number && data.baseSalaryPKR >= 0
+        && data.bonusPKR is number && data.bonusPKR >= 0
+        && data.deductionPKR is number && data.deductionPKR >= 0
+        && data.netPayPKR is number && data.netPayPKR >= 0
+        && data.status in ['paid', 'pending']
+        && data.method in ['cash', 'jazzcash', 'easypaisa', 'bank']
+        && (!('paidAt' in data) || isValidShortStr(data.paidAt, 0, 40))
+        && (!('note' in data) || isValidShortStr(data.note, 0, 240));
+    }
+
+    function isValidHomework(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'classId', 'subjectId', 'teacherId',
+          'teacherName', 'title', 'instructions', 'dueDate', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'classId', 'subjectId', 'teacherId',
+          'teacherName', 'title', 'instructions', 'dueDate', 'attachmentName', 'attachmentUrl', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.classId)
+        && isValidId(data.subjectId)
+        && isValidShortStr(data.teacherId, 3, 128)
+        && isValidShortStr(data.teacherName, 2, 100)
+        && isValidShortStr(data.title, 2, 140)
+        && isValidShortStr(data.instructions, 2, 1000)
+        && isValidShortStr(data.dueDate, 4, 20)
+        && (!('attachmentName' in data) || isValidShortStr(data.attachmentName, 0, 160))
+        && (!('attachmentUrl' in data) || isValidShortStr(data.attachmentUrl, 0, 400))
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidHomeworkSubmission(data) {
+      return data.keys().hasAll(['id', 'academyId', 'homeworkId', 'studentId', 'classId', 'note', 'status', 'submittedAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'homeworkId', 'studentId', 'classId',
+          'note', 'attachmentName', 'attachmentUrl', 'status', 'teacherFeedback', 'submittedAt', 'checkedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.homeworkId)
+        && isValidId(data.studentId)
+        && isValidId(data.classId)
+        && isValidShortStr(data.note, 1, 600)
+        && (!('attachmentName' in data) || isValidShortStr(data.attachmentName, 0, 160))
+        && (!('attachmentUrl' in data) || isValidShortStr(data.attachmentUrl, 0, 400))
+        && data.status in ['submitted', 'checked', 'revision']
+        && (!('teacherFeedback' in data) || isValidShortStr(data.teacherFeedback, 0, 400))
+        && isValidShortStr(data.submittedAt, 4, 40)
+        && (!('checkedAt' in data) || isValidShortStr(data.checkedAt, 0, 40));
+    }
+
+    function isValidStudyMaterial(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'classId', 'subjectId', 'teacherId',
+          'teacherName', 'title', 'description', 'fileType', 'fileName', 'fileUrl', 'uploadedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'classId', 'subjectId', 'teacherId',
+          'teacherName', 'title', 'description', 'fileType', 'fileName', 'fileUrl', 'uploadedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.classId)
+        && isValidId(data.subjectId)
+        && isValidShortStr(data.teacherId, 3, 128)
+        && isValidShortStr(data.teacherName, 2, 100)
+        && isValidShortStr(data.title, 2, 140)
+        && isValidShortStr(data.description, 1, 400)
+        && data.fileType in ['PDF', 'Slides', 'Past Paper', 'Link']
+        && isValidShortStr(data.fileName, 1, 160)
+        && isValidShortStr(data.fileUrl, 1, 400)
+        && isValidShortStr(data.uploadedAt, 4, 40);
+    }
+
+    function isValidNoticeItem(data) {
+      return data.keys().hasAll(['id', 'academyId', 'title', 'body', 'audience', 'authorUserId', 'authorName', 'authorRole', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'title', 'body', 'audience', 'classId',
+          'studentId', 'pinned', 'authorUserId', 'authorName', 'authorRole', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidShortStr(data.title, 2, 140)
+        && isValidShortStr(data.body, 2, 1500)
+        && data.audience in ['all', 'teachers', 'class', 'student']
+        && (!('classId' in data) || isValidShortStr(data.classId, 0, 64))
+        && (!('studentId' in data) || isValidShortStr(data.studentId, 0, 128))
+        && (!('pinned' in data) || data.pinned is bool)
+        && isValidId(data.authorUserId)
+        && isValidShortStr(data.authorName, 2, 100)
+        && data.authorRole in ['owner', 'principal', 'accountant', 'teacher', 'student']
+        && isValidShortStr(data.createdAt, 4, 40);
+    }
+
+    function isValidStudentPoint(data) {
+      return data.keys().hasAll(['id', 'academyId', 'studentId', 'classId', 'points', 'reason', 'awardedByName', 'awardedAt'])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'studentId', 'classId', 'studentName',
+          'rollNo', 'points', 'badgeTitle', 'reason', 'awardedByName', 'awardedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.studentId)
+        && isValidId(data.classId)
+        && (!('studentName' in data) || isValidShortStr(data.studentName, 0, 100))
+        && (!('rollNo' in data) || isValidShortStr(data.rollNo, 0, 32))
+        && data.points is number && data.points >= 1 && data.points <= 500
+        && (!('badgeTitle' in data) || isValidShortStr(data.badgeTitle, 0, 80))
+        && isValidShortStr(data.reason, 2, 240)
+        && isValidShortStr(data.awardedByName, 2, 100)
+        && isValidShortStr(data.awardedAt, 4, 40);
+    }
+
+    function isValidContactRequest(data) {
+      return data.keys().hasAll([
+          'id', 'academyId', 'studentId', 'studentName', 'rollNo',
+          'currentPhone', 'requestedPhone', 'reason', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'academyId', 'studentId', 'studentName', 'rollNo',
+          'currentPhone', 'requestedPhone', 'requestedParentName', 'reason',
+          'status', 'createdAt', 'reviewedAt', 'reviewedByName'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.academyId)
+        && isValidId(data.studentId)
+        && isValidShortStr(data.studentName, 2, 100)
+        && isValidShortStr(data.rollNo, 2, 32)
+        && isValidShortStr(data.currentPhone, 7, 32)
+        && isValidShortStr(data.requestedPhone, 7, 32)
+        && (!('requestedParentName' in data) || isValidShortStr(data.requestedParentName, 0, 100))
+        && isValidShortStr(data.reason, 3, 300)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isValidShortStr(data.createdAt, 4, 40)
+        && (!('reviewedAt' in data) || isValidShortStr(data.reviewedAt, 0, 40))
+        && (!('reviewedByName' in data) || isValidShortStr(data.reviewedByName, 0, 100));
+    }
+
+    // ─────────────────── Connection Check ───────────────────
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ─────────────────── Academies ───────────────────
+    match /academies/{academyId} {
+      allow get: if isValidId(academyId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(academyId)
+        && isValidAcademy(incoming())
+        && incoming().id == academyId
+        && (
+          (isBootstrappedOwner() && incoming().ownerUid == request.auth.uid) ||
+          (isActiveUser() && userRole() == 'owner' && incoming().ownerUid == request.auth.uid)
+        );
+      allow update: if isValidId(academyId)
+        && isValidAcademy(incoming())
+        && isSameAcademy(academyId)
+        && isOwnerOrPrincipal()
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // ─────────────────── Trusted Role Claims & Email Grants ───────────────────
+    match /roleClaims/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && existing().academyId == userAcademyId();
+      allow create: if isValidId(uid)
+        && isValidRoleClaim(incoming())
+        && incoming().uid == uid
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId()
+        && incoming().grantedByUid == request.auth.uid;
+      allow update: if isValidId(uid)
+        && isValidRoleClaim(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(uid) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /emailGrants/{grantId} {
+      allow get: if isValidId(grantId) && isSignedIn() && (
+        grantId == emailGrantId() ||
+        (isAdmin() && existing().academyId == userAcademyId())
+      );
+      allow list: if isAdmin() && existing().academyId == userAcademyId();
+      allow create: if isValidId(grantId)
+        && isValidEmailGrant(incoming())
+        && incoming().id == grantId
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId()
+        && incoming().grantedByUid == request.auth.uid;
+      allow update: if isValidId(grantId)
+        && isValidEmailGrant(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(grantId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Users ───────────────────
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (
+        request.auth.uid == userId ||
+        (isAdmin() && existing().academyId == userAcademyId())
+      );
+      allow list: if isAdmin() && existing().academyId == userAcademyId();
+
+      allow create: if isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().id == userId
+        && (
+          (
+            isBootstrappedOwner()
+            && request.auth.uid == userId
+            && incoming().role == 'owner'
+            && incoming().email == 'sultanawaischeema@gmail.com'
+            && incoming().active == true
+          ) ||
+          (
+            isSignedIn()
+            && request.auth.uid == userId
+            && hasRoleClaim(userId)
+            && roleClaimDoc(userId).role == incoming().role
+            && roleClaimDoc(userId).academyId == incoming().academyId
+          ) ||
+          (
+            isSignedIn()
+            && request.auth.uid == userId
+            && hasEmailGrant()
+            && emailGrantDoc().role == incoming().role
+            && emailGrantDoc().academyId == incoming().academyId
+          ) ||
+          (
+            isOwnerOrPrincipal()
+            && incoming().academyId == userAcademyId()
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          (isOwnerOrPrincipal() && existing().academyId == userAcademyId()) ||
+          (
+            isActiveUser()
+            && request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatarInitials'])
+          )
+        );
+
+      allow delete: if isValidId(userId)
+        && isActiveUser()
+        && userRole() == 'owner'
+        && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Academic Directory ───────────────────
+    match /classes/{classId} {
+      allow get: if isValidId(classId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(classId)
+        && isValidClass(incoming())
+        && incoming().id == classId
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(classId)
+        && isValidClass(incoming())
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isOwnerOrPrincipal() ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['monthlyFeePKR']))
+        );
+      allow delete: if isValidId(classId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().id == subjectId
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(subjectId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /timetable/{slotId} {
+      allow get: if isValidId(slotId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(slotId)
+        && isValidTimetableSlot(incoming())
+        && incoming().id == slotId
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(slotId)
+        && isValidTimetableSlot(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(slotId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /teachers/{teacherId} {
+      allow get: if isValidId(teacherId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnTeacherDoc(teacherId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isTeacher() && existing().id == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(teacherId)
+        && isValidTeacher(incoming())
+        && incoming().id == teacherId
+        && isOwnerOrPrincipal()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(teacherId)
+        && isValidTeacher(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(teacherId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && teacherAssignedToClass(existing().classId)) ||
+        isOwnStudentDoc(studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        isTeacher() ||
+        (isStudent() && existing().id == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(studentId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Attendance ───────────────────
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && teacherAssignedToClass(existing().classId)) ||
+        isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        isTeacher() ||
+        (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(recordId)
+        && isValidAttendance(incoming())
+        && incoming().id == recordId
+        && isSameAcademy(incoming().academyId)
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(incoming().classId)
+            && isUtcOrPktToday(incoming().date)
+          )
+        );
+      allow update: if isValidId(recordId)
+        && isValidAttendance(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && incoming().studentId == existing().studentId
+        && incoming().date == existing().date
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(incoming().classId)
+            && isUtcOrPktToday(incoming().date)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'remark', 'markedByUserId', 'markedByName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(recordId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /teacherAttendance/{recordId} {
+      allow get: if isValidId(recordId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnTeacherDoc(existing().teacherId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && existing().teacherId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(recordId)
+        && isValidTeacherAttendance(incoming())
+        && incoming().id == recordId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || isOwnTeacherDoc(incoming().teacherId));
+      allow update: if isValidId(recordId)
+        && isValidTeacherAttendance(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && incoming().teacherId == existing().teacherId
+        && incoming().date == existing().date
+        && (
+          isAdmin() ||
+          (
+            isOwnTeacherDoc(existing().teacherId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'checkInTime', 'checkOutTime', 'remark', 'markedByName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(recordId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Leave Requests ───────────────────
+    match /leaveRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && teacherAssignedToClass(existing().classId)) ||
+        isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        isTeacher() ||
+        (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(requestId)
+        && isValidLeaveRequest(incoming())
+        && incoming().id == requestId
+        && isStudent()
+        && isSameAcademy(incoming().academyId)
+        && isOwnStudentDoc(incoming().studentId)
+        && incoming().status == 'pending';
+      allow update: if isValidId(requestId)
+        && isValidLeaveRequest(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().academyId == existing().academyId
+        && incoming().studentId == existing().studentId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByName', 'reviewedAt', 'reviewNote'])
+          )
+        );
+      allow delete: if isValidId(requestId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Registration & Admission Approvals ───────────────────
+    match /registrationRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        (isAdmin() && existing().academyId == userAcademyId()) ||
+        (isSignedIn() && existing().applicantUid == request.auth.uid)
+      );
+      allow list: if (isAdmin() && existing().academyId == userAcademyId())
+        || (isSignedIn() && existing().applicantUid == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isValidRegistrationRequest(incoming())
+        && incoming().id == requestId
+        && isSignedIn()
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/academies/$(incoming().academyId));
+
+      allow update: if isValidId(requestId)
+        && isValidRegistrationRequest(incoming())
+        && isOwnerOrPrincipal()
+        && existing().academyId == userAcademyId()
+        && incoming().academyId == existing().academyId
+        && incoming().applicantUid == existing().applicantUid
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByName', 'reviewedAt', 'reviewNote']);
+
+      allow delete: if isValidId(requestId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Alerts & Append-Only Audit Logs ───────────────────
+    match /absentAlerts/{alertId} {
+      allow get: if isValidId(alertId) && isSameAcademy(existing().academyId) && (isAdmin() || isTeacher());
+      allow list: if isSameAcademy(existing().academyId) && (isAdmin() || isTeacher());
+      allow create: if isValidId(alertId)
+        && isValidAbsentAlert(incoming())
+        && incoming().id == alertId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || isTeacher());
+      allow update: if isValidId(alertId)
+        && isValidAbsentAlert(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'language', 'sentByName', 'sentAt'])
+          )
+        );
+      allow delete: if isValidId(alertId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin() && existing().academyId == userAcademyId();
+      allow list: if isAdmin() && existing().academyId == userAcademyId();
+      allow create: if isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && isSignedIn()
+        && incoming().actorUserId == request.auth.uid
+        && (isBootstrappedOwner() || isSameAcademy(incoming().academyId));
+      allow update, delete: if false;
+    }
+
+    // ─────────────────── Fees, Invoices, Payments & Payroll ───────────────────
+    match /feeStructures/{ruleId} {
+      allow get: if isValidId(ruleId) && isSameAcademy(existing().academyId) && isAdmin();
+      allow list: if isSameAcademy(existing().academyId) && isAdmin();
+      allow create: if isValidId(ruleId)
+        && isValidFeeStructure(incoming())
+        && incoming().id == ruleId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(ruleId)
+        && isValidFeeStructure(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(ruleId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().id == invoiceId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(invoiceId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().id == paymentId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(paymentId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /feeReminders/{reminderId} {
+      allow get: if isValidId(reminderId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(reminderId)
+        && isValidFeeReminder(incoming())
+        && incoming().id == reminderId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(reminderId)
+        && isValidFeeReminder(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(reminderId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isSameAcademy(existing().academyId) && isAdmin();
+      allow list: if isSameAcademy(existing().academyId) && isAdmin();
+      allow create: if isValidId(expenseId)
+        && isValidExpenseRecord(incoming())
+        && incoming().id == expenseId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(expenseId)
+        && isValidExpenseRecord(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(expenseId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /salarySlips/{slipId} {
+      allow get: if isValidId(slipId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnTeacherDoc(existing().teacherId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isTeacher() && existing().teacherId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(slipId)
+        && isValidSalarySlip(incoming())
+        && incoming().id == slipId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(slipId)
+        && isValidSalarySlip(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(slipId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    // ─────────────────── Certificates, Tests, Results, Homework & Engagement ───────────────────
+    match /certificates/{certificateId} {
+      allow get: if isValidId(certificateId) && (
+        existing().verified == true ||
+        (isSameAcademy(existing().academyId) && (isAdmin() || isOwnStudentDoc(existing().studentId)))
+      );
+      allow list: if existing().verified == true || (
+        isSameAcademy(existing().academyId) && (
+          isAdmin() || (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+        )
+      );
+      allow create: if isValidId(certificateId)
+        && isValidCertificate(incoming())
+        && incoming().id == certificateId
+        && isAdmin()
+        && incoming().academyId == userAcademyId();
+      allow update: if isValidId(certificateId)
+        && isValidCertificate(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId;
+      allow delete: if isValidId(certificateId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /tests/{testId} {
+      allow get: if isValidId(testId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(testId)
+        && isValidTestItem(incoming())
+        && incoming().id == testId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || (isTeacher() && teacherAssignedToClass(incoming().classId)));
+      allow update: if isValidId(testId)
+        && isValidTestItem(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'totalMarks'])
+          )
+        );
+      allow delete: if isValidId(testId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /testResults/{resultId} {
+      allow get: if isValidId(resultId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && teacherAssignedToClass(existing().classId)) ||
+        isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        isTeacher() ||
+        (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(resultId)
+        && isValidTestResult(incoming())
+        && incoming().id == resultId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || (isTeacher() && teacherAssignedToClass(incoming().classId)));
+      allow update: if isValidId(resultId)
+        && isValidTestResult(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && incoming().testId == existing().testId
+        && incoming().studentId == existing().studentId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'obtainedMarks', 'totalMarks', 'percentage', 'grade', 'remarks', 'enteredByName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(resultId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /homework/{homeworkId} {
+      allow get: if isValidId(homeworkId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(homeworkId)
+        && isValidHomework(incoming())
+        && incoming().id == homeworkId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || (isTeacher() && teacherAssignedToClass(incoming().classId)));
+      allow update: if isValidId(homeworkId)
+        && isValidHomework(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'instructions', 'dueDate', 'attachmentName', 'attachmentUrl'
+            ])
+          )
+        );
+      allow delete: if isValidId(homeworkId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && teacherAssignedToClass(existing().classId)) ||
+        isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        isTeacher() ||
+        (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(submissionId)
+        && isValidHomeworkSubmission(incoming())
+        && incoming().id == submissionId
+        && isSameAcademy(incoming().academyId)
+        && (
+          isAdmin() ||
+          (isOwnStudentDoc(incoming().studentId) && incoming().status == 'submitted')
+        );
+      allow update: if isValidId(submissionId)
+        && isValidHomeworkSubmission(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && incoming().homeworkId == existing().homeworkId
+        && incoming().studentId == existing().studentId
+        && incoming().classId == existing().classId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && incoming().status in ['checked', 'revision']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'teacherFeedback', 'checkedAt'])
+          ) ||
+          (
+            isOwnStudentDoc(existing().studentId)
+            && incoming().status == 'submitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'note', 'attachmentName', 'attachmentUrl', 'status', 'submittedAt', 'teacherFeedback', 'checkedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(submissionId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /materials/{materialId} {
+      allow get: if isValidId(materialId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(materialId)
+        && isValidStudyMaterial(incoming())
+        && incoming().id == materialId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || (isTeacher() && teacherAssignedToClass(incoming().classId)));
+      allow update: if isValidId(materialId)
+        && isValidStudyMaterial(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && teacherAssignedToClass(existing().classId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'fileType', 'fileName', 'fileUrl'
+            ])
+          )
+        );
+      allow delete: if isValidId(materialId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(noticeId)
+        && isValidNoticeItem(incoming())
+        && incoming().id == noticeId
+        && isSameAcademy(incoming().academyId)
+        && incoming().authorUserId == request.auth.uid
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && incoming().audience == 'class'
+            && ('classId' in incoming())
+            && teacherAssignedToClass(incoming().classId)
+          )
+        );
+      allow update: if isValidId(noticeId)
+        && isValidNoticeItem(incoming())
+        && isSameAcademy(existing().academyId)
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && (
+          isAdmin() ||
+          (
+            isTeacher()
+            && existing().authorUserId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'pinned'])
+          )
+        );
+      allow delete: if isValidId(noticeId) && isSameAcademy(existing().academyId) && (
+        isAdmin() ||
+        (isTeacher() && existing().authorUserId == request.auth.uid)
+      );
+    }
+
+    match /pointsLedger/{entryId} {
+      allow get: if isValidId(entryId) && isSameAcademy(existing().academyId);
+      allow list: if isSameAcademy(existing().academyId);
+      allow create: if isValidId(entryId)
+        && isValidStudentPoint(incoming())
+        && incoming().id == entryId
+        && isSameAcademy(incoming().academyId)
+        && (isAdmin() || (isTeacher() && teacherAssignedToClass(incoming().classId)));
+      allow update: if false;
+      allow delete: if isValidId(entryId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+
+    match /contactRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSameAcademy(existing().academyId) && (
+        isAdmin() || isOwnStudentDoc(existing().studentId)
+      );
+      allow list: if isSameAcademy(existing().academyId) && (
+        isAdmin() || (isStudent() && existing().studentId == currentUserDoc().linkedEntityId)
+      );
+      allow create: if isValidId(requestId)
+        && isValidContactRequest(incoming())
+        && incoming().id == requestId
+        && isSameAcademy(incoming().academyId)
+        && isOwnStudentDoc(incoming().studentId)
+        && incoming().status == 'pending';
+      allow update: if isValidId(requestId)
+        && isValidContactRequest(incoming())
+        && isAdmin()
+        && existing().academyId == userAcademyId()
+        && incoming().id == existing().id
+        && incoming().academyId == existing().academyId
+        && incoming().studentId == existing().studentId
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedByName']);
+      allow delete: if isValidId(requestId) && isOwnerOrPrincipal() && existing().academyId == userAcademyId();
+    }
+  }
+}
